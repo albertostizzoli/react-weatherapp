@@ -1,138 +1,71 @@
 import React from "react";
+import WeatherIcon from "./WeatherIcon";
 import { useWeather } from "../context/WeatherContext";
 import { motion } from "framer-motion";
+import { dayKey, formatInCityTime, round, tempUnit } from "../utils/format";
 
-
-// Funzione per raggruppare le previsioni meteo per data
-const groupForecastByDay = (forecastData) => {
-    const grouped = {}; // variabile inizializzata come oggetto vuoto
-
-    // Itera su tutte le previsioni e raggruppa i dati in base alla data
-    forecastData.forEach((forecast) => {
-        const date = new Date(forecast.dt * 1000);
-        const dayOfWeek = date.toLocaleDateString("it-IT", { weekday: "long" }); // Ottengo il giorno della settimana
-        if (!grouped[dayOfWeek]) {
-            grouped[dayOfWeek] = [];
-        }
-        grouped[dayOfWeek].push(forecast); // Aggiunge la previsione al gruppo per quel giorno
+// Raggruppa le previsioni per giorno (nel fuso orario della città) e calcola i riepiloghi
+const summarizeByDay = (forecastData, tz) => {
+    const grouped = new Map();
+    forecastData.forEach((f) => {
+        const key = dayKey(f.dt, tz);
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key).push(f);
     });
 
-    return grouped;
+    return [...grouped.values()].map((items) => {
+        const temps = items.map((f) => f.main.temp);
+        // Condizione "rappresentativa": la previsione più vicina alle 12:00 locali
+        const noonDistance = (f) => Math.abs(((f.dt + tz) % 86400) / 3600 - 12);
+        const representative = items.reduce((a, b) => (noonDistance(b) < noonDistance(a) ? b : a));
+        return {
+            dt: items[0].dt,
+            avg: temps.reduce((s, t) => s + t, 0) / temps.length,
+            max: Math.max(...items.map((f) => f.main.temp_max)),
+            min: Math.min(...items.map((f) => f.main.temp_min)),
+            pop: Math.max(...items.map((f) => f.pop ?? 0)),
+            weather: representative.weather[0],
+        };
+    });
 };
 
-// Funzione per calcolare la temperatura massima e minima di un giorno
-const getMaxMinTemps = (forecasts) => {
-    const temps = forecasts.map((forecast) => forecast.main.temp); // Estrae le temperature dalle previsioni
-    const maxTemp = Math.max(...temps); // Trova la temperatura massima
-    const minTemp = Math.min(...temps); // Trova la temperatura minima
-    return { maxTemp, minTemp };
-};
-
-// Componente Table che mostra le previsioni dei giorni successivi
+// Previsioni giorno per giorno
 const Table = () => {
-    const { forecastData } = useWeather(); // Ottiene i dati delle previsioni meteo dal contesto
-
-    const today = new Date().toLocaleDateString("it-IT", { weekday: "long" }); // Ottiene il giorno odierno in formato italiano
-
-    // Definisco le animazioni per la tabella con framer-motion
-    const table = {
-        initial: {
-            rotateY: 180, // Ruota la tabella di 180 gradi sull'asse Y
-            opacity: 0 // La tabella inizia invisibile
-        },
-        animate: {
-            rotateY: 0, // Porta la tabella alla posizione centrale
-            opacity: 1, // Rende la tabella visibile
-            transition: {
-                duration: 1.5, // Durata della transizione
-                ease: 'easeInOut' // Easing per animazione
-            }
-        }
-    };
-
-    // Raggruppa le previsioni meteo per giorno
-    const groupedForecasts = groupForecastByDay(forecastData);
+    const { forecastData, weatherData, units, t } = useWeather();
+    const tz = weatherData.timezone;
+    const days = summarizeByDay(forecastData, tz);
 
     return (
-        <motion.div className="mt-2" variants={table} initial="initial" whileInView="animate">
-            <div className="overflow-x-auto">
-                <table className="min-w-full rounded-lg shadow-md overflow-hidden">
-                    {/* Intestazione */}
-                    <thead>
-                        <tr className="text-white backdrop-blur dark:bg-gray-800">
-                            <th className="px-4 py-2 text-center font-semibold text-sm sm:text-base">
-                                <div className="flex items-center justify-center space-x-2 whitespace-nowrap">
-                                    <span>Giorno</span>
-                                    <span className="text-lg" role="img" aria-label="Icona calendario">📅</span>
-                                </div>
-                            </th>
-                            <th className="px-4 py-2 text-center font-semibold text-sm sm:text-base">
-                                <div className="flex items-center justify-center space-x-2 whitespace-nowrap">
-                                    <span>Temperatura Media</span>
-                                    <span className="text-lg" role="img" aria-label="Icona termometro">🌡️</span>
-                                </div>
-                            </th>
-                            <th className="px-4 py-2 text-center font-semibold text-sm sm:text-base">
-                                <div className="flex items-center justify-center space-x-2 whitespace-nowrap">
-                                    <span>Massima</span>
-                                    <span className="text-lg" role="img" aria-label="Icona freccia su">⬆️</span>
-                                </div>
-                            </th>
-                            <th className="px-4 py-2 text-center font-semibold text-sm sm:text-base">
-                                <div className="flex items-center justify-center space-x-2 whitespace-nowrap">
-                                    <span>Minima</span>
-                                    <span className="text-lg" role="img" aria-label="Icona freccia giù">⬇️</span>
-                                </div>
-                            </th>
-                            <th className="px-4 py-2 text-center font-semibold text-sm sm:text-base">
-                                <div className="flex items-center justify-center space-x-2 whitespace-nowrap">
-                                    <span>Condizioni</span>
-                                    <span className="text-lg" role="img" aria-label="Icona nuvola">☁️</span>
-                                </div>
-                            </th>
-                        </tr>
-                    </thead>
-    
-                    {/* Corpo della tabella */}
-                    <tbody>
-                        {Object.keys(groupedForecasts).map((day, index) => {
-                            if (day !== today) {
-                                const { maxTemp, minTemp } = getMaxMinTemps(groupedForecasts[day]);
-                                const forecast = groupedForecasts[day][0];
-    
-                                return (
-                                    <tr key={index} className="border-b last:border-none">
-                                        <td className="px-4 py-2 text-white dark:text-white font-medium text-center text-sm sm:text-base">
-                                            {day}
-                                        </td>
-                                        <td className="px-4 py-2 text-red-600 dark:text-gray-400 font-bold text-center text-sm sm:text-base">
-                                            {forecast.main.temp}°C
-                                        </td>
-                                        <td className="px-4 py-2 text-white dark:text-white font-semibold text-center text-sm sm:text-base">
-                                            {maxTemp}°C
-                                        </td>
-                                        <td className="px-4 py-2 text-white dark:text-white font-semibold text-center text-sm sm:text-base">
-                                            {minTemp}°C
-                                        </td>
-                                        <td className="px-4 py-2 flex items-center justify-center text-white dark:text-white font-semibold space-x-2 text-sm sm:text-base">
-                                            <img
-                                                src={`https://openweathermap.org/img/wn/${forecast.weather[0].icon}.png`}
-                                                alt={`Icona meteo: ${forecast.weather[0].description}`}
-                                                className="w-6 h-6 sm:w-8 sm:h-8"
-                                            />
-                                            <span className="capitalize">{forecast.weather[0].description}</span>
-                                        </td>
-                                    </tr>
-                                );
-                            }
-                            return null;
-                        })}
-                    </tbody>
-                </table>
-            </div>
-        </motion.div>
+        <motion.section
+            className="glass overflow-hidden p-3"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.2 }}
+        >
+            <h3 className="mb-1 text-lg font-semibold">{t("table.title")}</h3>
+            <ul className="divide-y divide-white/10">
+                {days.map((day) => (
+                    <li key={day.dt} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 py-1 sm:grid-cols-[1.2fr_2fr_auto_auto]">
+                        <span className="font-medium capitalize">
+                            {dayKey(day.dt, tz) === dayKey(weatherData.dt, tz) ? t("table.today") : formatInCityTime(day.dt, tz, { weekday: "long" })}
+                        </span>
+                        <span className="hidden items-center gap-2 sm:flex">
+                            <WeatherIcon code={day.weather.icon} alt={day.weather.description} className="h-8 w-8" />
+                            <span className="capitalize text-white/80">{day.weather.description}</span>
+                        </span>
+                        <span className="text-sm text-sky-200">
+                            <i className="fa-solid fa-droplet mr-1"></i>{Math.round(day.pop * 100)}%
+                        </span>
+                        <span className="text-right font-semibold">
+                            <span className="text-red-300">{round(day.max)}°</span>
+                            <span className="mx-1 text-white/40">/</span>
+                            <span className="text-sky-300">{round(day.min)}{tempUnit(units).slice(0, 1)}</span>
+                        </span>
+                    </li>
+                ))}
+            </ul>
+        </motion.section>
     );
-    
 };
 
 export default Table;

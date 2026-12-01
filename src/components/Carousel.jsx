@@ -1,124 +1,71 @@
-import React from "react";
-import { useState } from "react";
+import React, { useRef, useState } from "react";
+import WeatherIcon from "./WeatherIcon";
 import { useWeather } from "../context/WeatherContext";
 import { motion } from "framer-motion";
+import { formatInCityTime, round, tempUnit } from "../utils/format";
+import Extras from "./Extras";
 
-
-// Componente Carousel che mostra le previsioni di ogni 3 ore dal momento della ricerca
+// Scheda con due tab: previsioni ogni 3 ore e "Aria e sole"
 const Carousel = () => {
-    // Ottengo i dati delle previsioni meteo dal contesto WeatherContext
-    const { forecastData } = useWeather();
-    // Stato per tenere traccia dell'indice della slide corrente
-    const [currentIndex, setCurrentIndex] = useState(0);
+    const { forecastData, weatherData, units, t } = useWeather();
+    const [tab, setTab] = useState("hours");
+    const scroller = useRef(null);
+    const tz = weatherData.timezone;
 
-    // Funzione per passare alla slide successiva
-    const nextSlide = () => {
-        setCurrentIndex((prevIndex) =>
-            prevIndex === forecastData.length - 1 ? 0 : prevIndex + 1
-        );
+    // Scorre di circa tre card alla volta
+    const scrollBy = (direction) => {
+        scroller.current?.scrollBy({ left: direction * 300, behavior: "smooth" });
     };
 
-    // Funzione per passare alla slide precedente
-    const prevSlide = () => {
-        setCurrentIndex((prevIndex) =>
-            prevIndex === 0 ? forecastData.length - 1 : prevIndex - 1
-        );
-    };
-
-    // Definisco le animazioni per il carosello usando framer-motion
-    const carousel = {
-        initial: {
-            rotateY: 180, // Ruota il carosello di 180 gradi sull'asse Y
-            opacity: 0  // Il carosello è invisibile
-        },
-        animate: {
-            rotateY: 0, // Riporta il carosello alla posizione iniziale
-            opacity: 1, // Rende il carosello visibile
-            transition: {
-                duration: 2, // Durata della transizione
-                ease: 'easeInOut' // Easing per animazione
-            }
-        }
-    };
+    const tabClass = (name) =>
+        `rounded-full px-3 py-1 text-sm font-medium transition ${tab === name ? "bg-accent text-slate-900" : "bg-white/10 hover:bg-white/20"}`;
 
     return (
-        <motion.div
-            className="relative w-full max-w-md mx-auto mt-10 text-center"
-            variants={carousel}
-            initial="initial"
-            whileInView="animate"
+        <motion.section
+            className="glass p-3"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.1 }}
         >
-            {/* Slides */}
-            <div className="overflow-hidden rounded-lg backdrop-blur-xl">
-                <div className="flex transition-transform duration-700 ease-in-out" style={{ transform: `translateX(-${currentIndex * 100}%)` }}>
-                    {forecastData.map((forecast, index) => (
-                        <div key={index} className={`p-6  shadow-lg rounded-lg text-center min-w-full transform transition duration-500 ${currentIndex === index ? 'scale-105' : 'scale-100'}`}>
-                            {/* Ora e data */}
-                            <h3 className="text-2xl font-bold text-white dark:text-gray-100">
-                                {new Date(forecast.dt * 1000).toLocaleString("it-IT", {
-                                    weekday: "short",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                })}
-                            </h3>
+            <div className="mb-2 flex items-center justify-between">
+                <div className="flex gap-2">
+                    <button onClick={() => setTab("hours")} className={tabClass("hours")}>{t("tab.hours")}</button>
+                    <button onClick={() => setTab("air")} className={tabClass("air")}>{t("tab.air")}</button>
+                </div>
+                {tab === "hours" && (
+                    <div className="flex gap-1">
+                        <button onClick={() => scrollBy(-1)} aria-label={t("carousel.back")} className="icon-btn h-8 w-8">
+                            <i className="fa-solid fa-chevron-left"></i>
+                        </button>
+                        <button onClick={() => scrollBy(1)} aria-label={t("carousel.next")} className="icon-btn h-8 w-8">
+                            <i className="fa-solid fa-chevron-right"></i>
+                        </button>
+                    </div>
+                )}
+            </div>
 
-                            {/* Temperatura */}
-                            <p className="text-5xl font-extrabold text-red-500 dark:text-gray-400 mt-2">
-                                {forecast.main.temp} °C
+            {tab === "air" ? (
+                <Extras />
+            ) : (
+                <div ref={scroller} className="thin-scroll flex snap-x gap-3 overflow-x-auto pb-2">
+                    {forecastData.map((f) => (
+                        <div key={f.dt} className="flex min-w-[80px] snap-start flex-col items-center rounded-xl bg-white/10 px-2 py-2 text-center">
+                            <p className="text-xs capitalize text-white/70">
+                                {formatInCityTime(f.dt, tz, { weekday: "short" })}
                             </p>
-
-                            {/* Icona meteo e descrizione */}
-                            <div className="flex items-center justify-center mt-4 space-x-4">
-                                <img
-                                    src={`https://openweathermap.org/img/wn/${forecast.weather[0].icon}@2x.png`}
-                                    alt={forecast.weather[0].description}
-                                    className="w-16 h-16"
-                                />
-                                <p className="text-lg capitalize text-white dark:text-gray-200">
-                                    {forecast.weather[0].description}
-                                </p>
-                            </div>
-
-                            {/* Temperature massima e minima */}
-                            <div className="flex justify-around text-lg text-white dark:text-gray-100">
-                                <div><strong>Massima:</strong> {forecast.main.temp_max}°C</div>
-                                <div><strong>Minima:</strong> {forecast.main.temp_min}°C</div>
-                            </div>
+                            <p className="text-sm font-medium">
+                                {formatInCityTime(f.dt, tz, { hour: "2-digit", minute: "2-digit" })}
+                            </p>
+                            <WeatherIcon code={f.weather[0].icon} alt={f.weather[0].description} className="h-12 w-12 [@media(max-height:780px)]:h-9 [@media(max-height:780px)]:w-9" />
+                            <p className="font-bold">{round(f.main.temp)}{tempUnit(units)}</p>
+                            <p className="text-xs text-sky-200">
+                                <i className="fa-solid fa-droplet mr-1"></i>{Math.round((f.pop ?? 0) * 100)}%
+                            </p>
                         </div>
                     ))}
                 </div>
-            </div>
-
-            {/* Indicatori visivi */}
-            <div className="flex justify-center mt-3 space-x-2">
-                {forecastData.map((_, idx) => (
-                    <div
-                        key={idx}
-                        className={`w-3 h-3 rounded-full transition duration-300 
-                        ${idx === currentIndex ? 'bg-red-600 dark:bg-gray-500' : 'bg-orange-300 dark:bg-gray-300'}`}
-                    ></div>
-
-                ))}
-            </div>
-
-            {/* Pulsanti di navigazione */}
-            {forecastData.length > 0 && (
-                <>
-                    <button
-                        onClick={prevSlide}
-                        aria-label="Slide precedente"
-                        className="absolute top-1/2 left-2 transform -translate-y-1/2 bg-white text-red-600 hover:bg-red-200 dark:bg-gray-200 dark:text-gray-600 dark:hover:bg-gray-400 text-2xl p-2 rounded-full shadow-lg hover:scale-[1.3] transition-all">
-                        &lt;
-                    </button>
-                    <button
-                        onClick={nextSlide}
-                        aria-label="Slide successiva"
-                        className="absolute top-1/2 right-2 transform -translate-y-1/2 bg-white text-red-600 hover:bg-red-200 dark:bg-gray-200 dark:text-gray-600 dark:hover:bg-gray-400 text-2xl p-2 rounded-full shadow-lg hover:scale-[1.3] transition-all">
-                        &gt;
-                    </button>
-                </>
             )}
-        </motion.div>
+        </motion.section>
     );
 };
 

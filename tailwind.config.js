@@ -6,8 +6,12 @@ export default {
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
-    extend: {},
+    extend: {
+      colors: {
+        // Colore d'accento guidato dal meteo: la variabile --accent è impostata in App.jsx
+        accent: 'rgb(var(--accent) / <alpha-value>)',
+      },
+    },
   },
   plugins: [],
 }
-

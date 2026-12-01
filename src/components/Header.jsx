@@ -1,191 +1,240 @@
 import React, { useState, useEffect } from "react";
-import { motion } from "framer-motion";
+import WeatherIcon from "./WeatherIcon";
+import { createPortal } from "react-dom";
+import { motion, AnimatePresence } from "framer-motion";
 import SearchBar from "./SearchBar";
+import Modal from "./Modal";
+import WeatherMap from "./WeatherMap";
+import Compare from "./Compare";
 import { useWeather } from "../context/WeatherContext";
+import { getWeather } from "../api";
+import { round, tempUnit } from "../utils/format";
+
+// Legge in sicurezza un valore JSON da localStorage
+const readStorage = (key, fallback) => {
+    try {
+        return JSON.parse(localStorage.getItem(key)) ?? fallback;
+    } catch {
+        return fallback;
+    }
+};
+
+// Pulsante quadrato della sidebar
+const SideAction = ({ icon, label, onClick, disabled, iconClass = "" }) => (
+    <button
+        onClick={onClick}
+        disabled={disabled}
+        className="flex flex-col items-center gap-2 rounded-xl bg-white/10 p-3 text-center transition hover:bg-white/20 disabled:opacity-40"
+    >
+        <i className={`${icon} text-2xl ${iconClass}`}></i>
+        <span className="text-sm">{label}</span>
+    </button>
+);
 
 const Header = () => {
-    const [isSidebarOpen, setSidebarOpen] = useState(false); // Stato per aprire/chiudere la sidebar
-    const [savedCities, setSavedCities] = useState([]); // Stato per memorizzare le città salvate
-    const { city, setCity, fetchWeatherData, fetchWeatherDataByLocation, error } = useWeather(); // Prende i dati dal WeatherContext
+    const [isSidebarOpen, setSidebarOpen] = useState(false);
+    const [modal, setModal] = useState(null); // "map" | "compare" | null
+    const [savedCities, setSavedCities] = useState(() => readStorage("savedCities", []));
+    const [mini, setMini] = useState({}); // Meteo in miniatura delle città salvate
+    const [isDarkMode, setIsDarkMode] = useState(() => readStorage("isDarkMode", false));
+    const {
+        weatherData, setCity, fetchWeatherData, locateMe, units, toggleUnits,
+        lang, changeLang, effects, toggleEffects, t,
+    } = useWeather();
 
-    // Stato per gestire la Dark Mode
-    const [isDarkMode, setIsDarkMode] = useState(() => {
-        return JSON.parse(localStorage.getItem("isDarkMode")) || false;
-    });
-
-    // Effetto per impostare la Dark Mode quando la pagina è caricata
+    // Applica la classe "dark" e salva la preferenza
     useEffect(() => {
-        if (isDarkMode) {
-            document.documentElement.classList.add("dark");
-        } else {
-            document.documentElement.classList.remove("dark");
-        }
+        document.documentElement.classList.toggle("dark", isDarkMode);
+        localStorage.setItem("isDarkMode", JSON.stringify(isDarkMode));
     }, [isDarkMode]);
 
-    // Funzione per attivare/disattivare la modalità Dark e memorizzare la preferenza
-    const toggleDarkMode = () => {
-        setIsDarkMode((prevMode) => {
-            const newMode = !prevMode;
-            document.documentElement.classList.toggle("dark", newMode);
-            localStorage.setItem("isDarkMode", JSON.stringify(newMode));
-            return newMode;
-        });
-    };
-
-    // Funzione per aprire e chiudere la Sidebar
-    const toggleSidebar = () => {
-        setSidebarOpen(!isSidebarOpen);
-    };
-
-    // Carica le città salvate da localStorage quando la pagina viene ricaricata
+    // Salva le città ad ogni modifica (anche quando la lista diventa vuota)
     useEffect(() => {
-        const storedCities = JSON.parse(localStorage.getItem("savedCities")) || [];
-        console.log("Città salvate caricate da localStorage al caricamento:", storedCities); // Questo dovrebbe mostrare ["Cittàsalvata"]
-        setSavedCities(storedCities);
-        console.log("Stato savedCities aggiornato:", savedCities); // Verifica se savedCities viene impostato correttamente
-    }, []);
-
-
-    // Salva le città attuali in localStorage ogni volta che savedCities cambia
-    useEffect(() => {
-        if (savedCities.length) { // Aggiorna solo se ci sono città salvate
-            localStorage.setItem("savedCities", JSON.stringify(savedCities));
-        }
+        localStorage.setItem("savedCities", JSON.stringify(savedCities));
     }, [savedCities]);
 
+    // Chiude la sidebar con il tasto Esc
+    useEffect(() => {
+        if (!isSidebarOpen) return;
+        const onKey = (e) => e.key === "Escape" && setSidebarOpen(false);
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [isSidebarOpen]);
 
-    // Funzione per aggiungere la città cercata all'elenco delle città salvate
+    // Quando la sidebar è aperta carica il meteo in miniatura delle città salvate
+    useEffect(() => {
+        if (!isSidebarOpen || savedCities.length === 0) return;
+        let cancelled = false;
+        Promise.allSettled(savedCities.map((c) => getWeather({ q: c }, units, lang))).then((results) => {
+            if (cancelled) return;
+            const next = {};
+            results.forEach((r, i) => r.status === "fulfilled" && (next[savedCities[i]] = r.value));
+            setMini(next);
+        });
+        return () => { cancelled = true; };
+    }, [isSidebarOpen, savedCities, units, lang]);
+
+    const currentName = weatherData?.name;
+    const isSaved = currentName && savedCities.includes(currentName);
+
+    // Salva (o rimuove) la città attualmente visualizzata
     const handleSaveCity = () => {
-        if (city && !savedCities.includes(city)) { // Salva solo se la città è valida e non è già salvata
-            console.log(city);
-            setSavedCities([...savedCities, city]);
-        }
+        if (!currentName) return;
+        setSavedCities((prev) => (prev.includes(currentName) ? prev.filter((c) => c !== currentName) : [...prev, currentName]));
     };
 
-    // Funzione per rimuovere una città dall'elenco
     const handleRemoveCity = (cityToRemove) => {
-        const updatedCities = savedCities.filter(savedCity => savedCity !== cityToRemove);
-        setSavedCities(updatedCities);
+        setSavedCities((prev) => prev.filter((c) => c !== cityToRemove));
     };
 
-    // Funzione per selezionare una città salvata e aggiornare i dati meteo
     const handleSelectCity = (selectedCity) => {
-        if (selectedCity) {
-            setCity(selectedCity); // Aggiorna lo stato di `city`
-            fetchWeatherData(selectedCity); // Richiama immediatamente `fetchWeatherData` con la città selezionata
-        }
+        setCity(selectedCity);
+        fetchWeatherData(selectedCity);
+        setSidebarOpen(false);
     };
 
-    // Funzione per recuperare la geolocalizzazione dal browser dell'utente
-    const getUserLocation = () => {
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-                (position) => {
-                    const { latitude, longitude } = position.coords;
-                    fetchWeatherDataByLocation(latitude, longitude);
-                },
-                (error) => {
-                    console.error("Errore nella geolocalizzazione", error);
-                    // Riprova la geolocalizzazione in caso di errore, se necessario
-                    setTimeout(getUserLocation, 5000); // Riprova dopo 5 secondi
-                },
-                {
-                    enableHighAccuracy: true,
-                    timeout: 15000, // Timeout aumentato per consentire più tempo
-                    maximumAge: 5000  // Conserva la posizione per 5 secondi, poi richiede una nuova
-                }
-            );
-        } else {
-            console.error("La geolocalizzazione non è supportata dal browser");
-        }
+    const openModal = (name) => {
+        setSidebarOpen(false);
+        setModal(name);
     };
 
     return (
-        <header className="w-full bg-red-500  dark:bg-gray-800 p-3 flex items-center justify-between shadow-md relative">
-            {/* Componente SearchBar per cercare le città */}
-            <SearchBar className="w-full rounded-md p-2 text-gray-800 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 bg-white dark:bg-gray-700" />
-            <div className="flex items-center">
-                {/* Pulsante per attivare/disattivare la Dark Mode */}
-                <button
-                    onClick={toggleDarkMode}
-                    className="text-white text-xl p-2 ml-4">
+        <header className="sticky top-0 z-40 flex items-center justify-between gap-3 border-b border-white/15 bg-white/10 px-4 py-3 shadow-md backdrop-blur-xl dark:bg-slate-900/60">
+            <SearchBar />
+
+            <div className="flex items-center gap-1">
+                <button onClick={toggleUnits} aria-label={t("units.title")} title={t("units.title")} className="icon-btn text-sm font-bold">
+                    {units === "metric" ? "°C" : "°F"}
+                </button>
+                <button onClick={() => setIsDarkMode((v) => !v)} aria-label={t("theme.aria")} className="icon-btn text-lg">
                     {isDarkMode ? "☀️" : "🌙"}
                 </button>
-
-                {/* Bottone per aprire la Sidebar */}
-                <button onClick={toggleSidebar} aria-label="Apri il menu" className="text-white dark:text-gray-200 text-3xl font-bold p-2">
+                <button onClick={() => setSidebarOpen(true)} aria-label={t("menu.open")} className="icon-btn text-xl">
                     <i className="fa-solid fa-bars"></i>
                 </button>
             </div>
 
-            {/* Condizione per mostrare la Sidebar */}
-            {isSidebarOpen && (
-                <motion.div
-                    // Definisce l'animazione di apertura della Sidebar
-                    initial={{ x: "100%" }}  // Posizione iniziale della Sidebar fuori dallo schermo, a destra
-                    animate={{ x: 0 }}  // Posizione a sinistra della Sidebar una volta animata
-                    exit={{ x: "100%" }}  // Posizione di uscita della Sidebar, torna a destra e scompare fuori dallo schermo
-                    transition={{ type: "spring", stiffness: 140, damping: 30 }}   // Configurazione della transizione di animazione con tipo, rigidità e smorzamento della molla
-                    className="fixed right-0 top-0 h-full w-[390px] bg-red-500  dark:bg-gray-800 shadow-lg p-4 flex flex-col space-y-4 z-50"
-                >
-                    {/* Bottone per chiudere la Sidebar */}
-                    <div className="flex justify-between mt-1">
-                        <h1 className="text-3xl font-bold text-white dark:text-gray-100 flex items-center justify-center">
-                            <span role="img" aria-label="rain-cloud">🌧️</span> Weather App
-                        </h1>
-                        <button onClick={toggleSidebar} aria-label="Chiudi il menu" className="text-white dark:text-gray-200 text-3xl font-bold">
-                            <i className="fa-solid fa-xmark"></i>
-                        </button>
-                    </div>
-                    {/* Sezione con pulsanti per salvare una città e ottenere la geolocalizzazione */}
-                    <div className="flex justify-evenly items-center mt-4 pt-6">
-                        {/* Bottone per salvare la città attuale */}
-                        <div className="flex flex-col items-center hover:text-yellow-300 dark:hover:text-gray-300 text-white dark:text-gray-100 text-3xl font-bold">
-                            <button onClick={handleSaveCity}>
-                                <i className="fa-solid fa-plus hover:scale-[1.9] transition-all"></i>
-                            </button>
-                            <span className="text-sm mt-3">Salva</span>
-                        </div>
-
-                        {/* Bottone per ottenere la posizione dell'utente */}
-                        <div className="hover:text-yellow-300 dark:hover:text-gray-300 flex flex-col items-center text-white dark:text-gray-100 text-3xl font-bold">
-                            <button onClick={(event) => {
-                                event.preventDefault();
-                                getUserLocation();
-                            }}>
-                                <i className="fas fa-map-marker-alt hover:scale-[1.7] transition-all"></i>
-                            </button>
-                            <span className="text-sm mt-3">Posizione</span>
-                        </div>
-                    </div>
-
-                    {/* Lista delle città salvate */}
-                    <div className="mt-6 text-white dark:text-gray-100">
-                        <h2 className="text-lg font-semibold">Città salvate</h2>
-                        <ul className="mt-2 space-y-1 hover:cursor-pointer">
-                            {savedCities.map((savedCity, index) => (
-                                <li key={index} className="p-2 text-white dark:text-gray-200 bg-yellow-500 hover:bg-red-500 dark:bg-gray-600 dark:hover:bg-gray-500 rounded flex justify-between items-center transition-all"
-                                    onClick={() => handleSelectCity(savedCity)}>
-                                    {/* Nome della città */}
-                                    <span>{savedCity}</span>
-                                    {/* Bottone per rimuovere una città salvata */}
-                                    <button
-                                        onClick={(e) => {
-                                            e.stopPropagation(); // Impedisce la propagazione del click al <li>
-                                            handleRemoveCity(savedCity);
-                                        }}
-                                        className="hover:text-yellow-400 dark:hover:text-gray-700">
-                                        <i className="fa-solid fa-trash" aria-label={`Rimuovi ${savedCity}`}></i>
+            {/* Sidebar e modali sono nel body: backdrop-filter dell'header altera il posizionamento di "fixed" */}
+            {createPortal(
+                <AnimatePresence>
+                    {isSidebarOpen && (
+                        <>
+                            <motion.div
+                                key="backdrop"
+                                className="fixed inset-0 z-40 bg-black/40"
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                exit={{ opacity: 0 }}
+                                onClick={() => setSidebarOpen(false)}
+                            />
+                            <motion.aside
+                                key="sidebar"
+                                initial={{ x: "100%" }}
+                                animate={{ x: 0 }}
+                                exit={{ x: "100%" }}
+                                transition={{ type: "spring", stiffness: 160, damping: 26 }}
+                                className="fixed right-0 top-0 z-50 flex h-full w-full max-w-sm flex-col gap-5 overflow-y-auto bg-sky-800/95 p-5 text-white shadow-2xl backdrop-blur-xl dark:bg-slate-900/95"
+                            >
+                                <div className="flex items-center justify-between">
+                                    <h1 className="text-2xl font-bold">
+                                        <span role="img" aria-label="weather">🌧️</span> Weather App
+                                    </h1>
+                                    <button onClick={() => setSidebarOpen(false)} aria-label={t("menu.close")} className="icon-btn text-xl">
+                                        <i className="fa-solid fa-xmark"></i>
                                     </button>
-                                </li>
-                            ))}
-                        </ul>
-                    </div>
-                </motion.div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <SideAction
+                                        icon={`${isSaved ? "fa-solid" : "fa-regular"} fa-star`}
+                                        iconClass="text-yellow-300"
+                                        label={isSaved ? t("side.unsave") : t("side.save")}
+                                        onClick={handleSaveCity}
+                                        disabled={!currentName}
+                                    />
+                                    <SideAction
+                                        icon="fas fa-map-marker-alt"
+                                        label={t("side.locate")}
+                                        onClick={() => { locateMe(); setSidebarOpen(false); }}
+                                    />
+                                    <SideAction icon="fa-solid fa-map" label={t("side.map")} onClick={() => openModal("map")} disabled={!currentName} />
+                                    <SideAction icon="fa-solid fa-code-compare" label={t("side.compare")} onClick={() => openModal("compare")} disabled={!currentName} />
+                                </div>
+
+                                <section>
+                                    <h2 className="mb-2 text-lg font-semibold">{t("side.settings")}</h2>
+                                    <div className="space-y-2 text-sm">
+                                        <div className="flex items-center justify-between rounded-xl bg-white/10 p-3">
+                                            <span>{t("side.language")}</span>
+                                            <div className="flex gap-1">
+                                                {["it", "en"].map((l) => (
+                                                    <button
+                                                        key={l}
+                                                        onClick={() => changeLang(l)}
+                                                        className={`rounded-full px-3 py-0.5 font-semibold uppercase transition ${lang === l ? "bg-accent text-slate-900" : "bg-white/10 hover:bg-white/20"}`}
+                                                    >
+                                                        {l}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/10 p-3">
+                                            <span>{t("side.effects")}</span>
+                                            <input type="checkbox" checked={effects} onChange={toggleEffects} className="h-4 w-4 accent-sky-300" />
+                                        </label>
+                                    </div>
+                                </section>
+
+                                <section>
+                                    <h2 className="mb-2 text-lg font-semibold">{t("side.saved")}</h2>
+                                    {savedCities.length === 0 && <p className="text-sm text-white/60">{t("side.none")}</p>}
+                                    <ul className="space-y-2">
+                                        {savedCities.map((savedCity) => {
+                                            const w = mini[savedCity];
+                                            return (
+                                                <li key={savedCity}>
+                                                    <div className="flex items-center justify-between rounded-xl bg-white/10 transition hover:bg-white/20">
+                                                        <button onClick={() => handleSelectCity(savedCity)} className="flex flex-grow items-center justify-between p-3 text-left">
+                                                            <span>{savedCity}</span>
+                                                            {w && (
+                                                                <span className="flex items-center gap-1 font-semibold">
+                                                                    <WeatherIcon code={w.weather[0].icon} alt={w.weather[0].description} className="h-8 w-8" />
+                                                                    {round(w.main.temp)}{tempUnit(units)}
+                                                                </span>
+                                                            )}
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleRemoveCity(savedCity)}
+                                                            aria-label={t("side.remove", { city: savedCity })}
+                                                            className="p-3 text-white/70 hover:text-red-300"
+                                                        >
+                                                            <i className="fa-solid fa-trash"></i>
+                                                        </button>
+                                                    </div>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                </section>
+                            </motion.aside>
+                        </>
+                    )}
+                </AnimatePresence>,
+                document.body
+            )}
+
+            {modal === "map" && (
+                <Modal title={t("map.title")} onClose={() => setModal(null)}>
+                    <WeatherMap />
+                </Modal>
+            )}
+            {modal === "compare" && (
+                <Modal title={t("compare.title")} onClose={() => setModal(null)}>
+                    <Compare savedCities={savedCities} />
+                </Modal>
             )}
         </header>
     );
 };
 
 export default Header;
-

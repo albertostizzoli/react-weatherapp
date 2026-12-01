@@ -1,0 +1,12 @@
+{
+  "name": "Weather App",
+  "short_name": "Meteo",
+  "description": "Previsioni meteo con mappa, qualità dell'aria e confronto tra città",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c4a6e",
+  "theme_color": "#0c4a6e",
+  "icons": [
+    { "src": "/blue-sky.png", "sizes": "any", "type": "image/png", "purpose": "any" }
+  ]
+}

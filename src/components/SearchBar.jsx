@@ -1,44 +1,108 @@
-import React from "react";
-import { useWeather } from "../context/WeatherContext"; // Importa il contesto WeatherContext per accedere a city, setCity e fetchWeatherData
+import React, { useEffect, useRef, useState } from "react";
+import { useWeather } from "../context/WeatherContext";
+import { geocode } from "../api";
 
-// Componente SearchBar che consente all'utente di cercare la città per la quale vuole ottenere i dati meteo
+// Barra di ricerca con autocompletamento e ricerche recenti
 const SearchBar = () => {
+    const { city, setCity, fetchWeatherData, selectPlace, recent, t } = useWeather();
+    const [open, setOpen] = useState(false);
+    const [suggestions, setSuggestions] = useState([]);
+    const wrapper = useRef(null);
 
-    // Recupera city, setCity e fetchWeatherData dal contesto tramite il hook useWeather
-    const { city, setCity, fetchWeatherData } = useWeather();
+    const query = city.trim();
+    const searching = query.length >= 2;
 
-    // Funzione di gestione della ricerca. Previene il comportamento predefinito del form e chiama fetchWeatherData
+    // Suggerimenti con debounce di 300 ms
+    useEffect(() => {
+        if (!open || !searching) {
+            setSuggestions([]);
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            try {
+                const places = await geocode(query);
+                if (!cancelled) setSuggestions(places);
+            } catch {
+                if (!cancelled) setSuggestions([]);
+            }
+        }, 300);
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [query, open, searching]);
+
+    // Chiude il menu cliccando fuori
+    useEffect(() => {
+        const onClick = (e) => wrapper.current && !wrapper.current.contains(e.target) && setOpen(false);
+        document.addEventListener("mousedown", onClick);
+        return () => document.removeEventListener("mousedown", onClick);
+    }, []);
+
     const handleSearch = (e) => {
-        e.preventDefault(); // Evita il ricaricamento della pagina
-        fetchWeatherData(city); // Richiama la funzione per ottenere i dati meteo della città
+        e.preventDefault();
+        setOpen(false);
+        fetchWeatherData(city);
     };
 
+    const pickPlace = (place) => {
+        setOpen(false);
+        selectPlace(place);
+    };
+
+    const pickRecent = (name) => {
+        setOpen(false);
+        setCity(name);
+        fetchWeatherData(name);
+    };
+
+    const showRecent = !searching && recent.length > 0;
+    const showMenu = open && (showRecent || suggestions.length > 0);
+
     return (
-        // Form per la ricerca della città, che esegue la funzione handleSearch al submit
-        <form onSubmit={handleSearch} className="flex space-x-3 w-full max-w-md mt-2">
-            <div className="relative flex-grow">
-                {/* Icona nella search bar per migliorare l'usabilità */}
-                <span className="absolute left-3 top-2 text-gray-400">
+        <form onSubmit={handleSearch} className="flex w-full max-w-md gap-2">
+            <div className="relative flex-grow" ref={wrapper}>
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/70">
                     <i className="fas fa-search"></i>
                 </span>
                 <input
                     type="text"
-                    placeholder="Inserisci una città"
+                    placeholder={t("search.placeholder")}
                     value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 dark:focus:ring-gray-500"
-                    aria-label="Cerca città"
+                    onChange={(e) => { setCity(e.target.value); setOpen(true); }}
+                    onFocus={() => setOpen(true)}
+                    autoComplete="off"
+                    className="w-full rounded-full border border-white/25 bg-white/15 py-2 pl-10 pr-4 text-white placeholder-white/60 backdrop-blur focus:border-white/60 focus:outline-none focus:ring-2 focus:ring-white/40"
+                    aria-label={t("search.aria")}
                 />
+
+                {showMenu && (
+                    <ul className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-2xl bg-sky-900/95 py-1 text-white shadow-2xl backdrop-blur-xl dark:bg-slate-900/95">
+                        {showRecent && <li className="px-4 py-1 text-xs uppercase tracking-wide text-white/50">{t("search.recent")}</li>}
+                        {showRecent && recent.map((name) => (
+                            <li key={name}>
+                                <button type="button" onClick={() => pickRecent(name)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-white/10">
+                                    <i className="fa-solid fa-clock-rotate-left text-white/50"></i>{name}
+                                </button>
+                            </li>
+                        ))}
+                        {!showRecent && suggestions.map((p) => (
+                            <li key={`${p.lat},${p.lon}`}>
+                                <button type="button" onClick={() => pickPlace(p)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-white/10">
+                                    <i className="fa-solid fa-location-dot text-white/50"></i>
+                                    <span>{p.name}{p.state ? `, ${p.state}` : ""} <span className="text-white/60">{p.country}</span></span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
             </div>
             <button
                 type="submit"
-                className=" p-2 bg-yellow-300 hover:bg-red-600 hover:text-white dark:bg-gray-600 dark:hover:bg-gray-500 text-black dark:text-white font-semibold rounded-lg shadow-md focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-opacity-50 transition duration-300 ease-in-out"
-                aria-label="Cerca previsioni meteo">
-                Cerca
+                className="rounded-full bg-accent px-5 py-2 font-semibold text-slate-900 shadow transition hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+            >
+                {t("search.btn")}
             </button>
         </form>
     );
-
 };
 
 export default SearchBar;

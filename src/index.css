@@ -2,3 +2,57 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  body {
+    @apply antialiased;
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+@layer components {
+  /* Card "vetro" usata da tutti i blocchi dell'app */
+  .glass {
+    @apply rounded-2xl border border-white/20 bg-white/15 text-white shadow-xl backdrop-blur-xl;
+  }
+  .dark .glass {
+    @apply border-white/10 bg-slate-900/50;
+  }
+  .text-shadow {
+    text-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+  }
+  .icon-btn {
+    @apply flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70;
+  }
+}
+
+/* Scrollbar sottile per la fascia oraria */
+.thin-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.35);
+  border-radius: 9999px;
+}
+
+/* Effetti meteo */
+.fx-rain {
+  position: absolute;
+  top: -80px;
+  width: 1.5px;
+  height: 60px;
+  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, 0.7));
+  animation: fx-fall linear infinite;
+}
+.fx-snow {
+  position: absolute;
+  top: -20px;
+  border-radius: 9999px;
+  background: #fff;
+  animation: fx-fall linear infinite;
+}
+@keyframes fx-fall {
+  to { transform: translateY(110vh); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fx { display: none; }
+}

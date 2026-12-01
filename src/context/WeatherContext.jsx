@@ -1,83 +1,166 @@
-import React from 'react';
-import { createContext, useContext, useState } from 'react';
-import axios from 'axios';
+import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from "react";
+import { API_KEY, ONECALL_ENABLED, getWeather, getForecast, getAir, getOneCall } from "../api";
+import { translate } from "../utils/i18n";
+import { setLocale } from "../utils/format";
 
-// con createContext posso condividere i dati del meteo tra i componenti senza bisogno delle props
+// Con createContext condivido i dati del meteo tra i componenti senza passare props
 const WeatherContext = createContext();
 
-// Componente provider per fornire il contesto del meteo ai componenti figli
+const DEFAULT_CITY = "Roma";
+
+// Legge in sicurezza un valore JSON da localStorage
+const readStorage = (key, fallback) => {
+    try {
+        const value = JSON.parse(localStorage.getItem(key));
+        return value ?? fallback;
+    } catch {
+        return fallback;
+    }
+};
+const writeStorage = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+
 export const WeatherProvider = ({ children }) => {
-    const [city, setCity] = useState(""); // Stato per la città inserita dall'utente
+    const [city, setCity] = useState(""); // Testo digitato nella barra di ricerca
+    const [weatherData, setWeatherData] = useState(null); // Meteo corrente
+    const [forecastData, setForecastData] = useState([]); // Previsioni ogni 3 ore (5 giorni)
+    const [airData, setAirData] = useState(null); // Qualità dell'aria
+    const [oneCall, setOneCall] = useState(null); // UV e allerte (opzionale)
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
+    const [units, setUnits] = useState(() => readStorage("units", "metric")); // "metric" | "imperial"
+    const [lang, setLang] = useState(() => readStorage("lang", "it")); // "it" | "en"
+    const [effects, setEffects] = useState(() => readStorage("effects", true)); // Animazioni pioggia/neve
+    const [recent, setRecent] = useState(() => readStorage("recent", [])); // Ricerche recenti
 
-    const [weatherData, setWeatherData] = useState(null); // Per i dati meteo correnti della città
+    setLocale(lang);
+    const t = useCallback((key, vars) => translate(lang, key, vars), [lang]);
 
-    const [forecastData, setForecastData] = useState([]); // Per i dati delle previsioni meteo a più giorni
+    // Ultima ricerca effettuata: serve per ricaricare i dati quando cambiano unità o lingua
+    const lastQuery = useRef(readStorage("lastQuery", { q: DEFAULT_CITY }));
+    // Identifica l'ultima richiesta, così le risposte "vecchie" vengono ignorate
+    const requestId = useRef(0);
 
-    const [loading, setLoading] = useState(false); //Per tracciare il caricamento dei dati
+    const addRecent = (name) => {
+        setRecent((prev) => {
+            const next = [name, ...prev.filter((c) => c !== name)].slice(0, 5);
+            writeStorage("recent", next);
+            return next;
+        });
+    };
 
-    const [error, setError] = useState(null); // Per gestire eventuali errori
+    // Recupera meteo attuale e previsioni; qualità dell'aria e UV arrivano subito dopo
+    const load = useCallback(async (query, unitSystem, language) => {
+        const id = ++requestId.current;
+        setLoading(true);
+        setError(null);
+        try {
+            if (!API_KEY) throw new Error("missing key");
+            const [weather, forecast] = await Promise.all([
+                getWeather(query, unitSystem, language),
+                getForecast(query, unitSystem, language),
+            ]);
+            if (id !== requestId.current) return;
+            setWeatherData(weather);
+            setForecastData(forecast.list);
+            lastQuery.current = query;
+            writeStorage("lastQuery", query);
+            writeStorage("lastData", { weather, forecast: forecast.list }); // Per l'uso offline
+            addRecent(weather.name);
 
-    const API_KEY = "2475b2b441e937cbe8a680647a89e112"; // Chiave API che mi servirà per i dati
+            const { lat, lon } = weather.coord;
+            const [air, oc] = await Promise.allSettled([
+                getAir(lat, lon),
+                ONECALL_ENABLED ? getOneCall(lat, lon, unitSystem, language) : Promise.reject(),
+            ]);
+            if (id !== requestId.current) return;
+            setAirData(air.status === "fulfilled" ? air.value.list?.[0] : null);
+            setOneCall(oc.status === "fulfilled" ? oc.value : null);
+        } catch (err) {
+            if (id !== requestId.current) return;
+            const status = err?.response?.status;
+            const tr = (k) => translate(language, k);
+            if (!API_KEY) setError(tr("err.nokey"));
+            else if (status === 404) setError(tr("err.404"));
+            else if (status === 401) setError(tr("err.401"));
+            else if (status === 429) setError(tr("err.429"));
+            else {
+                // Errore di rete: se ho un salvataggio lo mostro
+                const cached = readStorage("lastData", null);
+                if (!status && cached && !weatherDataRef.current) {
+                    setWeatherData(cached.weather);
+                    setForecastData(cached.forecast);
+                    setError(tr("err.offline"));
+                } else setError(tr("err.net"));
+            }
+        } finally {
+            if (id === requestId.current) setLoading(false);
+        }
+    }, []);
 
+    // Riferimento al meteo attuale per usarlo dentro load senza dipendenze
+    const weatherDataRef = useRef(null);
+    useEffect(() => {
+        weatherDataRef.current = weatherData;
+    }, [weatherData]);
 
-    // Funzione per recuperare i dati meteo attuali della città inserita
-    const fetchWeatherData = async (cityName = city) => {
-        const nameToFetch = cityName || city;
-    
-        if (!nameToFetch) {
-            console.error("La città è vuota o non valida.");
-            setError("Inserisci una città valida.");
+    // Carica i dati all'avvio e ogni volta che cambia unità o lingua
+    useEffect(() => {
+        load(lastQuery.current, units, lang);
+    }, [units, lang, load]);
+
+    // Cerca per nome di città
+    const fetchWeatherData = (cityName = city) => {
+        const name = (cityName || "").trim();
+        if (!name) {
+            setError(t("err.empty"));
             return;
         }
-    
+        load({ q: name }, units, lang);
+    };
+
+    // Cerca per coordinate
+    const fetchWeatherDataByLocation = (lat, lon) => load({ lat, lon }, units, lang);
+
+    // Sceglie un suggerimento dell'autocompletamento
+    const selectPlace = (place) => {
+        setCity(place.name);
+        load({ lat: place.lat, lon: place.lon }, units, lang);
+    };
+
+    // Chiede la posizione al browser e carica il meteo di quel punto
+    const locateMe = () => {
+        if (!navigator.geolocation) {
+            setError(t("err.geoUnsupported"));
+            return;
+        }
         setLoading(true);
-        try {
-            const response = await axios.get(
-                `https://api.openweathermap.org/data/2.5/weather?q=${nameToFetch}&appid=${API_KEY}&units=metric&lang=it`
-            );
-            setWeatherData(response.data);
-            setError(null);
-    
-            // Recupera le previsioni meteo in base alle coordinate
-            fetchForecastData(response.data.coord.lat, response.data.coord.lon);
-        } catch (error) {
-            setError("Città non trovata. Prova di nuovo.");
-            setWeatherData(null);
-            setForecastData([]);
-        }
-        setLoading(false);
-    };
-    
-
-    // Funzione per recuperare le previsioni meteo a più giorni in base a latitudine e longitudine
-    const fetchForecastData = async (lat, lon) => {
-        try {
-            const response = await axios.get(
-                `https://api.openweathermap.org/data/2.5/forecast?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=metric&lang=it`
-            );
-            setForecastData(response.data.list);
-        } catch (error) {
-            console.error("Errore durante il recupero delle previsioni", error);
-        }
+        navigator.geolocation.getCurrentPosition(
+            ({ coords }) => fetchWeatherDataByLocation(coords.latitude, coords.longitude),
+            () => {
+                setLoading(false);
+                setError(t("err.geo"));
+            },
+            { timeout: 15000, maximumAge: 60000 }
+        );
     };
 
+    const toggleUnits = () =>
+        setUnits((prev) => {
+            const next = prev === "metric" ? "imperial" : "metric";
+            writeStorage("units", next);
+            return next;
+        });
 
-    // Funzione per recuperare i dati meteo attuali in base a latitudine e longitudine, senza città
-    const fetchWeatherDataByLocation = async (lat, lon) => {
-        setLoading(true);
-        try {
-            const response = await axios.get(
-                `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=metric&lang=it`
-            );
-            setWeatherData(response.data);
-            fetchForecastData(lat, lon); // Recupera le previsioni per le coordinate date
-        } catch (error) {
-            console.error("Errore nel recupero del meteo", error);
-        }
-        setLoading(false);
+    const changeLang = (value) => {
+        writeStorage("lang", value);
+        setLang(value);
     };
 
-    // Ritorna il provider, rendendo disponibili i dati e le funzioni ai componenti figli
+    const toggleEffects = () =>
+        setEffects((prev) => {
+            writeStorage("effects", !prev);
+            return !prev;
+        });
 
     return (
         <WeatherContext.Provider
@@ -86,16 +169,28 @@ export const WeatherProvider = ({ children }) => {
                 setCity,
                 weatherData,
                 forecastData,
+                airData,
+                oneCall,
                 loading,
                 error,
+                setError,
+                units,
+                toggleUnits,
+                lang,
+                changeLang,
+                t,
+                effects,
+                toggleEffects,
+                recent,
                 fetchWeatherData,
                 fetchWeatherDataByLocation,
+                selectPlace,
+                locateMe,
             }}
         >
             {children}
         </WeatherContext.Provider>
     );
-
 };
 
 // Hook personalizzato per accedere facilmente al contesto del meteo

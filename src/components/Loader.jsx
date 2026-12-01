@@ -1,31 +1,24 @@
 import React from "react";
 import { motion } from "framer-motion";
+import { useWeather } from "../context/WeatherContext";
 
+// Loader mostrato durante il primo caricamento dei dati
 const Loader = () => {
-    
-    // Definisco le animazioni del Loader con framer-motion
-    const loaderVariants = {
-        animate: {
-            rotate: 360,  // Ruota l'immagine di 360 gradi
-            transition: {
-                duration: 1.5,  // Durata della transizione
-                ease: "linear",  // Easing per animazione
-                repeat: Infinity,  // Ripete l'animazione all'infinito
-            },
-        },
-    };
-
+    const { t } = useWeather();
     return (
-        <motion.div className="flex justify-center items-center" variants={loaderVariants} animate="animate">
-            <span
-                role="img"
-                aria-label="weather"
-                style={{ fontSize: "100px" }}>
-                ☀️
-            </span>
-        </motion.div>
+    <div className="flex flex-col items-center gap-4 text-white" role="status">
+        <motion.span
+            role="img"
+            aria-label="Caricamento"
+            style={{ fontSize: "90px" }}
+            animate={{ rotate: 360 }}
+            transition={{ duration: 6, ease: "linear", repeat: Infinity }}
+        >
+            ☀️
+        </motion.span>
+        <p className="animate-pulse text-lg font-medium">{t("app.loading")}</p>
+    </div>
     );
 };
 
 export default Loader;
-
